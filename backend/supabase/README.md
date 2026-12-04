@@ -1,4 +1,4 @@
-# Supabase Setup Instructions (Phase 2)
+# Supabase Setup Instructions
 
 This folder contains SQL migrations for the **MSME Nexus AI** Supabase PostgreSQL database, Row Level Security (RLS) policies, Realtime configuration, and Supabase Storage setup.
 
@@ -16,6 +16,15 @@ Open your Supabase project dashboard -> **SQL Editor** -> **New Query**, and run
    - Adds UUID primary keys, foreign keys, indexes, `auth.users` sync trigger, `is_business_owner(uuid)` helper, RLS policies, and Realtime publication on `notifications`.
 2. `backend/supabase/migrations/002_future_module_integration.sql`
    - Creates `public.business_documents` and the private `msme-documents` Supabase Storage bucket with owner-scoped storage RLS policies.
+3. `backend/supabase/migrations/003_supplyguard_schema.sql`
+4. `backend/supabase/migrations/004_msme_connect_schema.sql`
+5. `backend/supabase/migrations/005_tenderpilot_schemesense_schema.sql`
+6. `backend/supabase/migrations/006_tenderpilot_discovery_and_documents.sql`
+   - Adds TenderPilot discovery metadata, filter indexes, and an optional tender link to the shared private document metadata table.
+7. `backend/supabase/migrations/007_tenderpilot_extraction_metadata.sql`
+   - Adds owner-scoped extraction status, validated structured JSON metadata, and failure status for TenderPilot document extraction.
+
+Apply every migration once, in numeric order. Migrations 006-007 reuse the existing private `msme-documents` bucket; uploaded tender PDFs are stored under `<business_id>/tenderpilot/` and are never exposed using public URLs. Apply migration 007 before using the TenderPilot extraction endpoint.
 
 ## 3. Configure Backend Environment Variables
 

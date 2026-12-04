@@ -207,7 +207,14 @@ class BaseLLMClient(ABC):
                         retryable=False,
                     )
 
-                return response.json()
+                try:
+                    return response.json()
+                except ValueError as exc:
+                    raise LLMProviderError(
+                        provider=self.provider_name,
+                        message="Provider returned a non-JSON success response.",
+                        status_code=502,
+                    ) from exc
 
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 last_error = LLMProviderError(

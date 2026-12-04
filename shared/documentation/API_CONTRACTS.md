@@ -239,26 +239,29 @@ Recommended HTTP status codes:
   "result": {
     "tender_summary": {
       "tender_id": "GEM/2026/B/123456",
-      "title": "Supply of Precision Hydraulic Flanges",
-      "issuing_authority": "Central Engineering Workshop",
-      "submission_deadline": "2026-12-28"
+      "title": "Not specified",
+      "issuing_authority": "Not specified",
+      "submission_deadline": "Not specified"
     },
     "eligibility_assessment": {
-      "eligible": true,
-      "confidence": "high",
-      "matched_criteria": ["Udyam Micro/Small exemption applicable", "Required CNC capacity available"],
-      "gaps": ["Verify ISO 9001 certificate upload"]
+      "eligible": false,
+      "status": "insufficient_business_information",
+      "confidence": "not_assessed",
+      "matched_criteria": [],
+      "gaps": []
     },
-    "required_documents": [
-      "Udyam Registration Certificate",
-      "ISO 9001:2015 Certificate",
-      "Past Performance Purchase Orders"
-    ],
+    "required_documents": [],
     "model_provider": "gemini"
   },
   "message": "Request processed successfully"
 }
 ```
+
+#### Phase 3 extraction and matching
+
+`POST /api/tenders/extract` accepts an authenticated business ID and exactly one source: an owned `document_id` for a previously uploaded private tender PDF, or `tender_text` (50–15,000 characters). Stored PDFs are resolved through the owner-scoped `business_documents` row and downloaded from the private Storage bucket; clients cannot submit a storage path. Gemini returns structured fields that are validated by Pydantic and retain source page/quote evidence where available. Missing source facts remain null/empty. The original PDF is retained if Gemini fails. Apply migration 007 before extracting documents.
+
+`POST /api/tenders/match` accepts `business_id` and a validated `tender` object in the same extraction schema. Matching and eligibility checks use deterministic Python rules; hard mandatory failures are reported separately from the 0–100 relevance score, and unknown business information never counts as a pass. Responses include `match_score`, `score_coverage`, factor explanations, criterion assessments, source citations, and a non-guarantee disclaimer. The result is informational only and must be checked against the official tender.
 
 ---
 

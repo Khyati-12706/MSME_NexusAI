@@ -71,7 +71,7 @@ MSME_NexusAI/
 ### 1. Supabase Database & Auth Setup
 Follow [backend/supabase/README.md](backend/supabase/README.md):
 1. Create a Supabase project.
-2. Run `backend/supabase/migrations/001_core_schema.sql` and `002_future_module_integration.sql` in the **Supabase SQL Editor**.
+2. Run all SQL files in `backend/supabase/migrations/` in numeric order in the **Supabase SQL Editor** (`001` through `006`).
 3. Copy your `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` into `backend/.env`.
 
 ### 2. Backend Setup (FastAPI)
