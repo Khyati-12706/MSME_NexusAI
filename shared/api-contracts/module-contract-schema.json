@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MSME Nexus AI Standard Module Contract",
+  "type": "object",
+  "oneOf": [
+    {
+      "title": "StandardModuleSuccessResponse",
+      "type": "object",
+      "required": ["success", "module", "business_id", "result", "message"],
+      "properties": {
+        "success": { "type": "boolean", "const": true },
+        "module": {
+          "type": "string",
+          "enum": ["supplyguard", "msme_connect", "tenderpilot", "schemesense"]
+        },
+        "business_id": { "type": "string", "format": "uuid" },
+        "result": { "type": "object" },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "StandardErrorResponse",
+      "type": "object",
+      "required": ["success", "error_code", "message"],
+      "properties": {
+        "success": { "type": "boolean", "const": false },
+        "error_code": { "type": "string" },
+        "message": { "type": "string" },
+        "details": {}
+      },
+      "additionalProperties": false
+    }
+  ]
+}
+

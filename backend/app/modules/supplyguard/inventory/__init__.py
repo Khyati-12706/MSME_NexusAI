@@ -1,0 +1,1 @@
+"""SupplyGuard inventory management subpackage."""
