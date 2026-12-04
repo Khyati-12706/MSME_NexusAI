@@ -395,3 +395,236 @@ def test_llm_client_rejects_non_json_success_response(monkeypatch):
 
     with pytest.raises(LLMProviderError, match="non-JSON success response"):
         llm_client._post_with_retry("https://example.invalid", {}, {})
+
+
+def test_gemini_client_retries_transient_errors_with_45s_timeout_and_backoff(monkeypatch):
+    sleeps: list[float] = []
+    captured_timeouts: list[httpx.Timeout] = []
+    attempts = {"count": 0}
+
+    class FakeResponse:
+        def __init__(self, status_code, payload=None, text=""):
+            self.status_code = status_code
+            self._payload = payload or {}
+            self.text = text
+
+        def json(self):
+            return self._payload
+
+    class FakeHttpClient:
+        def __init__(self, timeout=None, **_kwargs):
+            captured_timeouts.append(timeout)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def post(self, *_args, **_kwargs):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise httpx.ReadTimeout("read timed out")
+            if attempts["count"] == 2:
+                return FakeResponse(429, text="rate limited")
+            if attempts["count"] == 3:
+                return FakeResponse(503, text="service unavailable")
+            return FakeResponse(200, payload={"candidates": []})
+
+    monkeypatch.setattr(httpx, "Client", FakeHttpClient)
+    monkeypatch.setattr(
+        "app.integrations.llm.base.time.sleep",
+        lambda seconds: sleeps.append(seconds),
+    )
+
+    client = GeminiClient(api_key="test-key", model="gemini-4-hydrogen")
+    assert client.timeout_seconds == 45.0
+    assert client.max_retries == 3
+    result = client._post_with_retry("https://example.invalid", {}, {})
+
+    assert result == {"candidates": []}
+    assert attempts["count"] == 4
+    assert sleeps == [2.0, 4.0, 8.0]
+    assert captured_timeouts[0].read == 45.0
+
+
+def test_pdf_extraction_falls_back_locally_on_gemini_503(tender_client, monkeypatch):
+    client, business, supabase = tender_client
+    pdf_payload = (
+        b"%PDF-1.7\n"
+        b"Tender Title: Supply of Precision CNC Components\n"
+        b"Tender Reference: GEM/2026/B/778899\n"
+        b"Issuing Authority: Maharashtra Industrial Development Corp\n"
+        b"Industry: Engineering\n"
+        b"Location: Maharashtra\n"
+        b"Submission Deadline: 2026-12-28\n"
+        b"Minimum annual turnover of INR 50 lakh is mandatory.\n"
+        b"Udyam Registration Certificate is mandatory.\n"
+        b"ISO 9001:2015 certification required.\n"
+        b"Required Documents:\n"
+        b"- GST Registration Certificate\n"
+        b"- PAN Card\n"
+        b"- Audited Balance Sheet\n"
+    )
+    uploaded = client.post(
+        "/api/tenders/upload",
+        data={"business_id": str(business.id)},
+        files={"file": ("tender.pdf", pdf_payload, "application/pdf")},
+    )
+    document_id = uploaded.json()["result"]["document_id"]
+
+    class FailingGemini:
+        is_configured = True
+
+        def generate_pdf_json(self, *_args, **_kwargs):
+            raise LLMProviderError("gemini", "Transient HTTP 503", status_code=503, retryable=True)
+
+    monkeypatch.setattr(tenderpilot_extraction, "GeminiClient", FailingGemini)
+
+    response = client.post(
+        "/api/tenders/extract",
+        json={"business_id": str(business.id), "document_id": document_id},
+    )
+
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["extraction_status"] == "fallback"
+    assert result["source"] == "local_pdf_fallback"
+    assert result["model"]["provider"] == "local_fallback"
+    assert result["extracted_tender"]["tender_title"] == "Supply of Precision CNC Components"
+    assert result["extracted_tender"]["reference_number"] == "GEM/2026/B/778899"
+    assert result["extracted_tender"]["submission_deadline"] == "2026-12-28"
+    assert len(result["extracted_tender"]["required_documents"]) >= 3
+    assert result["eligibility_assessment"]["match_score"] > 0
+    metadata = supabase.rows["business_documents"][0]
+    assert metadata["extraction_status"] == "fallback"
+
+
+def test_text_extraction_falls_back_when_gemini_unconfigured(tender_client, monkeypatch):
+    client, business, _supabase = tender_client
+
+    class UnconfiguredGemini:
+        is_configured = False
+
+    monkeypatch.setattr(tenderpilot_extraction, "GeminiClient", UnconfiguredGemini)
+
+    response = client.post(
+        "/api/tenders/extract",
+        json={
+            "business_id": str(business.id),
+            "tender_text": (
+                "Tender Title: Industrial Valve Procurement\n"
+                "Reference Number: NIT-2026-4455\n"
+                "Industry: Engineering\n"
+                "Location: Pune, Maharashtra\n"
+                "Submission Deadline: 2026-12-30\n"
+                "Required Documents: Udyam Certificate, GST Certificate, PAN Card."
+            ),
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["extraction_status"] == "fallback"
+    assert result["source"] == "local_text_fallback"
+    assert result["extracted_tender"]["reference_number"] == "NIT-2026-4455"
+    assert result["extracted_tender"]["submission_deadline"] == "2026-12-30"
+
+
+def test_phase4_bid_workspace_checklists_missing_docs_and_outlines(tender_client):
+    client, business, supabase = tender_client
+    business.udyam_number = "UDYAM-MH-01-0011223"
+    # Upload one matching document into vault (GST certificate) while leaving PAN missing
+    supabase.rows["business_documents"].append(
+        {
+            "id": str(uuid4()),
+            "business_id": str(business.id),
+            "module_name": "platform",
+            "document_type": "gst_certificate",
+            "file_name": "gst_registration_2026.pdf",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+
+    extracted = ExtractedTender(
+        tender_title="CNC Precision Shafts Supply",
+        reference_number="GEM/2026/B/556677",
+        issuing_organisation="State Engineering Corp",
+        industry="Engineering",
+        location="Maharashtra",
+        submission_deadline=datetime(2026, 12, 20, tzinfo=timezone.utc).date(),
+        required_documents=[
+            SourcedText(value="Udyam Registration Certificate", source_page=2),
+            SourcedText(value="GST Registration Certificate", source_page=2),
+            SourcedText(value="Audited Balance Sheet", source_page=3),
+        ],
+    )
+
+    save_resp = client.post(
+        "/api/tenders/save-extracted",
+        json={
+            "business_id": str(business.id),
+            "extracted_tender": extracted.model_dump(mode="json"),
+            "is_saved": True,
+        },
+    )
+    assert save_resp.status_code == 201
+    bundle = save_resp.json()["result"]
+    tender_id = bundle["tender"]["id"]
+    workspace = bundle["workspace"]
+
+    assert workspace["is_saved"] is True
+    assert "never auto-submits" in bundle["no_auto_submit_notice"].lower()
+    assert workspace["technical_outline"]["outline_type"] == "technical"
+    assert workspace["administrative_outline"]["outline_type"] == "administrative"
+    assert "draft outline only" in workspace["technical_outline"]["draft_notice"].lower()
+
+    # Udyam matched from profile, GST matched from vault, Audited Balance Sheet missing
+    req_docs = {d["document_name"]: d for d in workspace["required_documents_checklist"]}
+    assert req_docs["Udyam Registration Certificate"]["availability_status"] == "available_in_profile"
+    assert req_docs["GST Registration Certificate"]["availability_status"] == "uploaded_in_vault"
+    assert req_docs["Audited Balance Sheet"]["availability_status"] == "missing_or_unverified"
+    missing_names = [m["document_name"] for m in workspace["missing_documents"]]
+    assert missing_names == ["Audited Balance Sheet"]
+
+    # Update checklist state and persist
+    prep = workspace["preparation_checklist"]
+    prep[0]["status"] = "Completed"
+    prep[1]["status"] = "In Progress"
+    doc_list = workspace["required_documents_checklist"]
+    doc_list[0]["status"] = "Needs Verification"
+
+    put_resp = client.put(
+        f"/api/tenders/{tender_id}/bid-workspace",
+        json={
+            "business_id": str(business.id),
+            "bid_status": "ready_for_review",
+            "preparation_checklist": prep,
+            "required_documents_checklist": doc_list,
+            "notes": "Verified Udyam and GST locally.",
+        },
+    )
+    assert put_resp.status_code == 200
+    updated_ws = put_resp.json()["result"]["workspace"]
+    assert updated_ws["bid_status"] == "ready_for_review"
+    assert updated_ws["preparation_checklist"][0]["status"] == "Completed"
+    assert updated_ws["preparation_checklist"][1]["status"] == "In Progress"
+    assert updated_ws["required_documents_checklist"][0]["status"] == "Needs Verification"
+
+    saved_resp = client.get(f"/api/tenders/saved?business_id={business.id}")
+    assert saved_resp.status_code == 200
+    saved_list = saved_resp.json()["result"]["saved_tenders"]
+    assert len(saved_list) == 1
+    assert saved_list[0]["preparation_completed"] == 1
+    assert saved_list[0]["missing_document_count"] == 1
+
+    deadlines_resp = client.get(f"/api/tenders/deadlines?business_id={business.id}")
+    assert deadlines_resp.status_code == 200
+    deadlines = deadlines_resp.json()["result"]["deadlines"]
+    assert deadlines[0]["submission_deadline_date"] == "2026-12-20"
+    assert isinstance(deadlines[0]["days_remaining"], int)
+
+    # Demo tenders without stored deadlines must remain unscheduled
+    client.post(f"/api/tenders/import-demo?business_id={business.id}")
+    all_deadlines = client.get(f"/api/tenders/deadlines?business_id={business.id}").json()["result"]
+    assert all_deadlines["unscheduled_count"] == 3

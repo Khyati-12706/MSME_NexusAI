@@ -144,13 +144,15 @@ class BaseLLMClient(ABC):
         self,
         api_key: str,
         model: str,
-        timeout_seconds: float = 25.0,
-        max_retries: int = 2,
+        timeout_seconds: float = 45.0,
+        max_retries: int = 3,
+        backoff_base_seconds: float = 2.0,
     ) -> None:
         self.api_key = api_key.strip()
         self.model = model.strip()
         self.timeout_seconds = timeout_seconds
         self.max_retries = max_retries
+        self.backoff_base_seconds = backoff_base_seconds
 
     @property
     def is_configured(self) -> bool:
@@ -175,9 +177,15 @@ class BaseLLMClient(ABC):
     ) -> dict[str, Any]:
         """Execute an HTTP POST with timeout handling and transient error retries."""
         last_error: Optional[Exception] = None
+        timeout = httpx.Timeout(
+            connect=10.0,
+            read=self.timeout_seconds,
+            write=30.0,
+            pool=10.0,
+        )
         for attempt in range(self.max_retries + 1):
             try:
-                with httpx.Client(timeout=self.timeout_seconds) as client:
+                with httpx.Client(timeout=timeout) as client:
                     response = client.post(url, headers=headers, json=json_body)
 
                 if response.status_code in TRANSIENT_HTTP_STATUSES:
@@ -188,7 +196,7 @@ class BaseLLMClient(ABC):
                         retryable=True,
                     )
                     if attempt < self.max_retries:
-                        backoff = 0.75 * (2**attempt)
+                        backoff = self.backoff_base_seconds * (2**attempt)
                         logger.warning(
                             "%s transient error (HTTP %s). Retrying in %.2fs...",
                             self.provider_name,
@@ -224,7 +232,7 @@ class BaseLLMClient(ABC):
                     retryable=True,
                 )
                 if attempt < self.max_retries:
-                    backoff = 0.75 * (2**attempt)
+                    backoff = self.backoff_base_seconds * (2**attempt)
                     logger.warning(
                         "%s transport error (%s). Retrying in %.2fs...",
                         self.provider_name,

@@ -163,3 +163,105 @@ class DemoTenderImportResult(BaseModel):
     skipped_existing: int
     tenders: list[dict[str, Any]] = Field(default_factory=list)
     dataset_label: str = "Illustrative demo data — not live government tenders"
+
+
+BidChecklistStatus = Literal[
+    "Not Started",
+    "In Progress",
+    "Completed",
+    "Needs Verification",
+]
+
+BidWorkspaceStatus = Literal[
+    "watching",
+    "preparing",
+    "ready_for_review",
+    "submitted_offline",
+    "archived",
+]
+
+
+class BidChecklistItem(BaseModel):
+    """Single preparation checklist step with saved progress state."""
+
+    id: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=300)
+    category: Literal[
+        "eligibility", "technical", "commercial", "administrative", "compliance"
+    ] = "administrative"
+    status: BidChecklistStatus = "Not Started"
+    mandatory: bool | None = None
+    source_page: int | None = Field(default=None, ge=1)
+    source_quote: str | None = Field(default=None, max_length=1000)
+    notes: str = Field(default="", max_length=1000)
+
+
+class RequiredDocumentChecklistItem(BaseModel):
+    """Required tender document entry paired with business availability status."""
+
+    id: str = Field(min_length=1, max_length=100)
+    document_name: str = Field(min_length=1, max_length=300)
+    status: BidChecklistStatus = "Not Started"
+    availability_status: Literal[
+        "available_in_profile",
+        "uploaded_in_vault",
+        "missing_or_unverified",
+    ] = "missing_or_unverified"
+    matched_source: str | None = Field(default=None, max_length=300)
+    source_page: int | None = Field(default=None, ge=1)
+    source_quote: str | None = Field(default=None, max_length=1000)
+    notes: str = Field(default="", max_length=1000)
+
+
+class MissingDocumentFinding(BaseModel):
+    """Document required by the tender that is absent or unverified in business records."""
+
+    document_name: str
+    reason: str
+    source_page: int | None = None
+    recommended_action: str
+
+
+class BidOutlineSection(BaseModel):
+    """Editable draft section for technical or administrative bid outlines."""
+
+    heading: str = Field(min_length=1, max_length=200)
+    guidance: str = Field(default="", max_length=1000)
+    draft_points: list[str] = Field(default_factory=list, max_length=30)
+    needs_verification: list[str] = Field(default_factory=list, max_length=20)
+
+
+class BidDocumentOutline(BaseModel):
+    """User-reviewed draft bid outline (never auto-submitted)."""
+
+    outline_type: Literal["technical", "administrative"]
+    title: str = Field(min_length=1, max_length=300)
+    draft_notice: str = (
+        "User-reviewed draft outline only. Verify every figure and enclosure against company "
+        "records and official tender documents. MSME Nexus AI never auto-submits bids."
+    )
+    sections: list[BidOutlineSection] = Field(default_factory=list, max_length=20)
+    edited_notes: str = Field(default="", max_length=4000)
+
+
+class BidWorkspaceUpdateRequest(BaseModel):
+    """Update saved tender flag, checklist item states, and draft outlines."""
+
+    business_id: UUID
+    document_id: UUID | None = None
+    is_saved: bool | None = None
+    bid_status: BidWorkspaceStatus | None = None
+    preparation_checklist: list[BidChecklistItem] | None = None
+    required_documents_checklist: list[RequiredDocumentChecklistItem] | None = None
+    technical_outline: BidDocumentOutline | None = None
+    administrative_outline: BidDocumentOutline | None = None
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class SaveExtractedTenderRequest(BaseModel):
+    """Persist an extracted tender notice into the workspace and initialize bid prep."""
+
+    business_id: UUID
+    document_id: UUID | None = None
+    extracted_tender: ExtractedTender
+    is_saved: bool = True

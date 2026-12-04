@@ -24,11 +24,17 @@ class GeminiClient(BaseLLMClient):
         self,
         api_key: Optional[str] = None,
         model: Optional[str] = None,
+        timeout_seconds: float = 45.0,
+        max_retries: int = 3,
+        backoff_base_seconds: float = 2.0,
     ) -> None:
         settings = get_settings()
         super().__init__(
             api_key=api_key if api_key is not None else settings.gemini_api_key,
             model=model if model is not None else settings.gemini_model,
+            timeout_seconds=timeout_seconds,
+            max_retries=max_retries,
+            backoff_base_seconds=backoff_base_seconds,
         )
 
     def _send_request(self, request: LLMRequest) -> tuple[str, dict[str, Any], Optional[str]]:
