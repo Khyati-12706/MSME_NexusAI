@@ -132,46 +132,52 @@ CREATE POLICY "Creators can manage collaboration requests"
   USING (public.is_business_owner(creator_business_id))
   WITH CHECK (public.is_business_owner(creator_business_id));
 
+CREATE OR REPLACE FUNCTION public.is_invited_to_collaboration(req_id UUID)
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.collaboration_invitations ci
+    WHERE ci.collaboration_request_id = req_id
+      AND public.is_business_owner(ci.invited_business_id)
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_collaboration_creator(req_id UUID)
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.collaboration_requests cr
+    WHERE cr.id = req_id
+      AND public.is_business_owner(cr.creator_business_id)
+  );
+$$;
+
 DROP POLICY IF EXISTS "Invited businesses can view collaboration requests" ON public.collaboration_requests;
 CREATE POLICY "Invited businesses can view collaboration requests"
   ON public.collaboration_requests FOR SELECT
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.collaboration_invitations ci
-      WHERE ci.collaboration_request_id = id
-        AND public.is_business_owner(ci.invited_business_id)
-    )
-  );
+  USING (public.is_invited_to_collaboration(id));
 
 DROP POLICY IF EXISTS "Participants can view invitations" ON public.collaboration_invitations;
 CREATE POLICY "Participants can view invitations"
   ON public.collaboration_invitations FOR SELECT
   USING (
     public.is_business_owner(invited_business_id)
-    OR EXISTS (
-      SELECT 1 FROM public.collaboration_requests cr
-      WHERE cr.id = collaboration_request_id
-        AND public.is_business_owner(cr.creator_business_id)
-    )
+    OR public.is_collaboration_creator(collaboration_request_id)
   );
 
 DROP POLICY IF EXISTS "Creators can send or withdraw invitations" ON public.collaboration_invitations;
 CREATE POLICY "Creators can send or withdraw invitations"
   ON public.collaboration_invitations FOR ALL
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.collaboration_requests cr
-      WHERE cr.id = collaboration_request_id
-        AND public.is_business_owner(cr.creator_business_id)
-    )
-  )
-  WITH CHECK (
-    EXISTS (
-      SELECT 1 FROM public.collaboration_requests cr
-      WHERE cr.id = collaboration_request_id
-        AND public.is_business_owner(cr.creator_business_id)
-    )
-  );
+  USING (public.is_collaboration_creator(collaboration_request_id))
+  WITH CHECK (public.is_collaboration_creator(collaboration_request_id));
 
 DROP POLICY IF EXISTS "Invited businesses can respond to invitations" ON public.collaboration_invitations;
 CREATE POLICY "Invited businesses can respond to invitations"
@@ -179,46 +185,50 @@ CREATE POLICY "Invited businesses can respond to invitations"
   USING (public.is_business_owner(invited_business_id))
   WITH CHECK (public.is_business_owner(invited_business_id));
 
+CREATE OR REPLACE FUNCTION public.is_workspace_member_by_owner(p_workspace_id UUID)
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.workspace_members wm
+    WHERE wm.workspace_id = p_workspace_id
+      AND public.is_business_owner(wm.business_id)
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_workspace_member_by_owner(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_workspace_member_by_owner(UUID) TO authenticated;
+
 DROP POLICY IF EXISTS "Workspace members can access workspace" ON public.collaboration_workspaces;
 CREATE POLICY "Workspace members can access workspace"
   ON public.collaboration_workspaces FOR ALL
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.workspace_members wm
-      WHERE wm.workspace_id = id
-        AND public.is_business_owner(wm.business_id)
-    )
-  );
+  USING (public.is_workspace_member_by_owner(id));
 
 DROP POLICY IF EXISTS "Workspace members can view membership" ON public.workspace_members;
 CREATE POLICY "Workspace members can view membership"
-  ON public.workspace_members FOR ALL
+  ON public.workspace_members FOR SELECT
+  TO authenticated
   USING (
     public.is_business_owner(business_id)
-    OR EXISTS (
-      SELECT 1 FROM public.workspace_members wm2
-      WHERE wm2.workspace_id = workspace_id
-        AND public.is_business_owner(wm2.business_id)
-    )
+    OR public.is_workspace_member_by_owner(workspace_id)
   );
+
+DROP POLICY IF EXISTS "Workspace owners can manage membership" ON public.workspace_members;
+CREATE POLICY "Workspace owners can manage membership"
+  ON public.workspace_members FOR ALL
+  TO authenticated
+  USING (public.is_workspace_member_by_owner(workspace_id))
+  WITH CHECK (public.is_business_owner(business_id));
 
 DROP POLICY IF EXISTS "Workspace members can manage tasks" ON public.workspace_tasks;
 CREATE POLICY "Workspace members can manage tasks"
   ON public.workspace_tasks FOR ALL
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.workspace_members wm
-      WHERE wm.workspace_id = workspace_id
-        AND public.is_business_owner(wm.business_id)
-    )
-  )
-  WITH CHECK (
-    EXISTS (
-      SELECT 1 FROM public.workspace_members wm
-      WHERE wm.workspace_id = workspace_id
-        AND public.is_business_owner(wm.business_id)
-    )
-  );
+  USING (public.is_workspace_member_by_owner(workspace_id))
+  WITH CHECK (public.is_workspace_member_by_owner(workspace_id));
 
 -- Enable Supabase Realtime on collaboration_invitations and workspace_tasks
 DO $$
