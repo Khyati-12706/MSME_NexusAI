@@ -14,6 +14,7 @@ import {
   Filter,
   Loader2,
   MapPin,
+  Network,
   RefreshCw,
   Save,
   Search,
@@ -27,11 +28,13 @@ import {
   extractTenderDocument,
   extractTenderText,
   fetchBidWorkspace,
+  fetchOpportunityPlan,
   fetchSavedTenders,
   fetchTenderDeadlines,
   fetchTenders,
   importDemoTenders,
   refreshBidWorkspace,
+  refreshTenderDeadlineNotifications,
   saveExtractedTender,
   updateBidWorkspace,
   uploadTenderPdf,
@@ -39,6 +42,7 @@ import {
   type BidWorkspaceBundle,
   type BidWorkspaceStatus,
   type DeadlineTrackerEntry,
+  type OpportunityExecutionPlan,
   type SavedTenderSummary,
   type TenderExtractionResponse,
   type TenderFilters,
@@ -113,6 +117,8 @@ export function TenderPilotWorkspace() {
   const [savedTenders, setSavedTenders] = useState<SavedTenderSummary[]>([]);
   const [deadlines, setDeadlines] = useState<DeadlineTrackerEntry[]>([]);
   const [savedLoading, setSavedLoading] = useState(false);
+  const [opportunityLoading, setOpportunityLoading] = useState(false);
+  const [opportunityPlan, setOpportunityPlan] = useState<OpportunityExecutionPlan | null>(null);
 
   const loadTenders = useCallback(
     async (activeFilters: TenderFilters = {}) => {
@@ -368,6 +374,33 @@ export function TenderPilotWorkspace() {
     }
   }
 
+  async function handleBuildOpportunityPlan(tenderId: string) {
+    if (!business) return;
+    setOpportunityLoading(true);
+    setError(null);
+    try {
+      setOpportunityPlan(await fetchOpportunityPlan(business.id, tenderId));
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not build the cross-module opportunity plan."));
+    } finally {
+      setOpportunityLoading(false);
+    }
+  }
+
+  async function handleRefreshTenderNotifications() {
+    if (!business) return;
+    setSavedLoading(true);
+    setError(null);
+    try {
+      const response = await refreshTenderDeadlineNotifications(business.id);
+      setDocumentMessage(`Checked stored tender deadlines; ${response.notifications_attempted} reminder(s) were eligible for notification.`);
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not refresh tender deadline notifications."));
+    } finally {
+      setSavedLoading(false);
+    }
+  }
+
   function updatePrepItem(itemId: string, patch: { status?: BidChecklistStatus; notes?: string }) {
     if (!bidBundle) return;
     const nextPrep = bidBundle.workspace.preparation_checklist.map((item) =>
@@ -603,6 +636,15 @@ export function TenderPilotWorkspace() {
                           <ClipboardCheck className="h-3.5 w-3.5" />
                           Prepare Bid
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleBuildOpportunityPlan(tender.id)}
+                          disabled={opportunityLoading}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                        >
+                          {opportunityLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Network className="h-3.5 w-3.5" />}
+                          Execution Plan
+                        </button>
                       </div>
                     </div>
                   </article>
@@ -610,6 +652,35 @@ export function TenderPilotWorkspace() {
               </div>
             )}
           </section>
+
+          {opportunityPlan && (
+            <section className="space-y-4 rounded-xl border border-blue-200 bg-white p-5 sm:p-6">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">Cross-Module Opportunity Execution Plan</h2>
+                <p className="mt-1 text-sm text-slate-600">{opportunityPlan.tender.title} · {opportunityPlan.tender.reference || "Reference not specified"}</p>
+              </div>
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Participation check: {opportunityPlan.participation_check.message}</div>
+              <div className="grid gap-3 lg:grid-cols-3">
+                <div className="rounded-lg border border-slate-200 p-4">
+                  <h3 className="text-sm font-semibold text-slate-900">MSME Connect · Partners</h3>
+                  <p className="mt-1 text-xs text-slate-500">{opportunityPlan.partner_readiness.message}</p>
+                  {opportunityPlan.partner_readiness.matches.length > 0 && <p className="mt-2 text-sm text-slate-700">{opportunityPlan.partner_readiness.matches.length} privacy-visible potential match(es).</p>}
+                </div>
+                <div className="rounded-lg border border-slate-200 p-4">
+                  <h3 className="text-sm font-semibold text-slate-900">SupplyGuard · Materials</h3>
+                  <p className="mt-1 text-xs text-slate-500">{opportunityPlan.supply_readiness.message}</p>
+                  {opportunityPlan.supply_readiness.materials.map((material, index) => <p key={`${String(material.material)}-${index}`} className="mt-2 text-sm text-slate-700">{String(material.material)}: {String(material.readiness)}</p>)}
+                </div>
+                <div className="rounded-lg border border-slate-200 p-4">
+                  <h3 className="text-sm font-semibold text-slate-900">SchemeSense · Support</h3>
+                  <p className="mt-1 text-xs text-slate-500">{opportunityPlan.scheme_support.disclaimer || "Potential relevance only; verify with official sources."}</p>
+                  {opportunityPlan.scheme_support.recommendations.slice(0, 3).map((scheme, index) => <p key={`${String(scheme.scheme_id)}-${index}`} className="mt-2 text-sm text-slate-700">{String(scheme.scheme_name)} · {String((scheme.eligibility_assessment as { eligibility_status?: string } | undefined)?.eligibility_status || "Review")}</p>)}
+                </div>
+              </div>
+              <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-700">{opportunityPlan.plan_steps.map((step) => <li key={step}>{step}</li>)}</ol>
+              <p className="text-xs text-slate-500">{opportunityPlan.disclaimer}</p>
+            </section>
+          )}
 
           <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
             <div>
@@ -1187,17 +1258,27 @@ export function TenderPilotWorkspace() {
 
       {activeTab === "saved_deadlines" && (
         <section className="space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-slate-900">Saved Tenders & Deadline Tracker</h2>
-            <button
-              type="button"
-              onClick={() => void loadSavedAndDeadlines()}
-              disabled={savedLoading}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${savedLoading ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleRefreshTenderNotifications()}
+                disabled={savedLoading}
+                className="inline-flex items-center gap-2 rounded-lg border border-blue-900 bg-white px-3 py-2 text-xs font-medium text-blue-950 hover:bg-blue-50 disabled:opacity-60"
+              >
+                Refresh Deadline Alerts
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadSavedAndDeadlines()}
+                disabled={savedLoading}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${savedLoading ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+            </div>
           </div>
 
           <div className="grid gap-6 lg:grid-cols-2">

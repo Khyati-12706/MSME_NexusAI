@@ -50,6 +50,7 @@ export interface ExtractedTender {
   industry: string | null;
   scope_of_work: { value: string; source_page: number | null; source_quote: string | null } | null;
   product_specifications: { value: string; source_page: number | null; source_quote: string | null }[];
+  raw_material_requirements: { value: string; source_page: number | null; source_quote: string | null }[];
   technical_requirements: { value: string; source_page: number | null; source_quote: string | null }[];
   minimum_turnover: { value: string; source_page: number | null; source_quote: string | null } | null;
   previous_experience: { value: string; source_page: number | null; source_quote: string | null } | null;
@@ -197,6 +198,40 @@ export interface BidWorkspaceBundle {
   deadline: DeadlineTrackerEntry;
   missing_document_count: number;
   no_auto_submit_notice: string;
+}
+
+export interface OpportunityExecutionPlan {
+  tender: {
+    tender_id: string;
+    title: string;
+    reference: string | null;
+    deadline: string | null;
+    source_url: string | null;
+    source_type: string | null;
+  };
+  participation_check: {
+    status: string;
+    partner_search_allowed: boolean;
+    message: string;
+  };
+  partner_readiness: {
+    status: string;
+    matches: Array<Record<string, unknown>>;
+    message: string;
+  };
+  supply_readiness: {
+    status: string;
+    materials: Array<Record<string, unknown>>;
+    message: string;
+  };
+  scheme_support: {
+    status: string;
+    recommendations: Array<Record<string, unknown>>;
+    total_checked: number;
+    disclaimer: string;
+  };
+  plan_steps: string[];
+  disclaimer: string;
 }
 
 export interface SavedTenderSummary {
@@ -358,4 +393,26 @@ export async function refreshBidWorkspace(
     { params: { business_id: businessId, document_id: documentId } },
   );
   return response.data.result as BidWorkspaceBundle;
+}
+
+export async function fetchOpportunityPlan(
+  businessId: string,
+  tenderId: string,
+  materialNames: string[] = [],
+) {
+  const response = await apiClient.post("/api/orchestrator/opportunity-plan", {
+    business_id: businessId,
+    tender_id: tenderId,
+    material_names: materialNames,
+  });
+  return response.data.result as OpportunityExecutionPlan;
+}
+
+export async function refreshTenderDeadlineNotifications(businessId: string) {
+  const response = await apiClient.post(
+    "/api/tenders/deadlines/refresh-notifications",
+    null,
+    { params: { business_id: businessId } },
+  );
+  return response.data.result as { notifications_attempted: number };
 }
